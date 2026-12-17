@@ -4,7 +4,6 @@ import type {
   BulkWriteOptions,
   Collection,
   CountDocumentsOptions,
-  CreateIndexesOptions,
   Db,
   DeleteOptions,
   DeleteResult,
@@ -80,7 +79,6 @@ interface MongoClientWrapper {
   createIndexes<K extends CollectionKey>(
     key: K,
     indexes: CreateIndexesInput<ModelDocument<K>>,
-    options?: CreateIndexesOptions,
   ): Promise<string[]>
 }
 
@@ -254,15 +252,18 @@ const createClientWrapper = (db: Db): MongoClientWrapper => ({
   createIndexes: <K extends CollectionKey>(
     key: K,
     indexes: CreateIndexesInput<ModelDocument<K>>,
-    options?: CreateIndexesOptions,
   ): Promise<string[]> => {
-    const descriptions: IndexDescription[] = indexes.map((idx) => ({
-      key: idx.key as Record<string, 1 | -1>,
-      ...(idx.options ?? {}),
-    }))
-    return db
-      .collection<Document>(String(key))
-      .createIndexes(descriptions, options)
+    const descriptions: IndexDescription[] = indexes.map((idx) =>
+      typeof idx.unique === 'boolean'
+        ? {
+            key: idx.key as Record<string, 1 | -1 | 'text'>,
+            unique: idx.unique,
+          }
+        : {
+            key: idx.key as Record<string, 1 | -1 | 'text'>,
+          },
+    )
+    return db.collection<Document>(String(key)).createIndexes(descriptions)
   },
 })
 
