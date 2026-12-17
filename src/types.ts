@@ -1,8 +1,6 @@
 import type { AggregateOptions, Document, ObjectId } from 'mongodb'
 
-export interface MongoModelRegistry {
-  [collection: string]: Document
-}
+export interface MongoModelRegistry {}
 
 export type CollectionKey = Extract<keyof MongoModelRegistry, string>
 
@@ -21,7 +19,7 @@ export type PrimitiveLeaf =
   | Date
   | ObjectId
 
-export type LeafValue = string | PrimitiveLeaf
+type LeafValue = string | PrimitiveLeaf
 
 export type FieldPath<T> = {
   [K in Extract<keyof T, string>]: string extends K
@@ -509,7 +507,7 @@ export type ResolveLookupItem<TForeignKey extends CollectionKey, TPipeline> =
     ? ModelDocument<NoInfer<TForeignKey>>
     : PipelineCountItem<TPipeline>
 
-export type StripLeadingDollar<P extends string> = P extends `$${infer Rest}`
+type StripLeadingDollar<P extends string> = P extends `$${infer Rest}`
   ? Rest
   : P
 

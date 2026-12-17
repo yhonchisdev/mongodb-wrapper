@@ -33,11 +33,10 @@ import type {
   StrictMatchFilter,
   Unwound,
 } from './types'
-
 export { ObjectId } from 'mongodb'
 export * from './types'
 
-export interface MongoClientWrapper {
+interface MongoClientWrapper {
   from<K extends CollectionKey>(
     key: K,
   ): AggregateStageBuilder<ModelDocument<K>, ModelDocument<K>>
