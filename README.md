@@ -1,4 +1,4 @@
-# mongodb-wrapper
+# mongodb-typed
 
 Type-safe MongoDB query and aggregation builder with zero boilerplate and full TypeScript inference.
 
@@ -7,18 +7,18 @@ Type-safe MongoDB query and aggregation builder with zero boilerplate and full T
 - **Zero-config internal connection:** automatically validates and reads `MONGODB_URI` and `MONGODB_DATABASE` from `process.env`.
 - **Strict TypeScript inference:** full autocomplete for collection names, dot-notation field paths, operators, and projected/unwound/joined output types.
 - **Module augmentation:** decouple your database schemas from the wrapper by extending `MongoModelRegistry` in your own project.
-- **Clean, minimal API:** focused strictly on essential aggregation stages and CRUD helpers.
+- **Clean, minimal API:** focused strictly on essential aggregation stages, CRUD helpers, and index creation without exposing `db`.
 - **ESM & CJS ready:** built with `tsup` and includes full `.d.ts` / `.d.cts` type declarations.
 
 ## Installation
 
 ```bash
-pnpm add mongodb-wrapper
+pnpm add mongodb-typed
 ```
 
 ## Environment Variables
 
-When importing `mongo`, `mongodb-wrapper` automatically validates that both required environment variables are defined and non-empty:
+When importing `mongo`, `mongodb-typed` automatically validates that both required environment variables are defined and non-empty:
 
 ```env
 MONGODB_URI=mongodb://localhost:27017
@@ -39,7 +39,7 @@ import type { CommentModel } from '@/models/comment'
 import type { PostModel } from '@/models/post'
 import type { UserModel } from '@/models/user'
 
-declare module 'mongodb-wrapper' {
+declare module 'mongodb-typed' {
   interface MongoModelRegistry {
     comments: CommentModel
     posts: PostModel
@@ -48,7 +48,7 @@ declare module 'mongodb-wrapper' {
 }
 ```
 
-Once declared, `mongo.from(...)`, `mongo.insertOne(...)`, `mongo.updateOne(...)`, `StrictMatchFilter<T>`, `FieldPath<T>`, and all helper types automatically recognize your collections and their fields.
+Once declared, `mongo.from(...)`, `mongo.insertOne(...)`, `mongo.updateOne(...)`, `mongo.createIndexes(...)`, `StrictMatchFilter<T>`, `FieldPath<T>`, and all helper types automatically recognize your collections and their fields.
 
 ## Aggregation Builder (`mongo.from`)
 
@@ -80,7 +80,7 @@ Start any aggregation pipeline with `mongo.from('<collection>')`:
 #### Basic query with filtering, sorting, and pagination
 
 ```ts
-import { mongo } from 'mongodb-wrapper'
+import { mongo } from 'mongodb-typed'
 
 const posts = await mongo
   .from('posts')
@@ -94,7 +94,7 @@ const posts = await mongo
 #### Equality `$lookup` + `$unwind`
 
 ```ts
-import { mongo } from 'mongodb-wrapper'
+import { mongo } from 'mongodb-typed'
 
 const postsWithAuthor = await mongo
   .from('posts')
@@ -112,7 +112,7 @@ const postsWithAuthor = await mongo
 #### Sub-pipeline `$lookup` with `let` and `$count`
 
 ```ts
-import { mongo } from 'mongodb-wrapper'
+import { mongo } from 'mongodb-typed'
 
 const postsWithCommentsCount = await mongo
   .from('posts')
@@ -131,7 +131,7 @@ const postsWithCommentsCount = await mongo
 #### Computed fields with `$set`, `$ifNull`, `$toString`, and `$unset`
 
 ```ts
-import { mongo } from 'mongodb-wrapper'
+import { mongo } from 'mongodb-typed'
 
 const result = await mongo
   .from('posts')
@@ -148,7 +148,7 @@ const result = await mongo
 All CRUD helpers are strongly typed against your registered collections:
 
 ```ts
-import { mongo, ObjectId } from 'mongodb-wrapper'
+import { mongo, ObjectId } from 'mongodb-typed'
 
 // Count documents
 const total = await mongo.countDocuments('posts', { published: true })
@@ -186,26 +186,30 @@ await mongo.deleteOne('posts', { _id: inserted.insertedId })
 await mongo.deleteMany('posts', { published: false })
 ```
 
-## Exports
+## Indexes
 
-- `mongo`: ready-to-use wrapper instance configured via `process.env.MONGODB_URI` and `process.env.MONGODB_DATABASE`.
-- `createAggregate(db)`: factory to create a wrapper instance from an existing MongoDB `Db`.
-- `ObjectId`: re-exported from `mongodb`.
-- Utility types: `MongoModelRegistry`, `CollectionKey`, `AggregateStageBuilder`, `StrictMatchFilter`, `StrictSort`, `StrictProjection`, `LookupOptions`, `LookupStage`, `FieldPath`, `FieldRef`, `FieldType`, `UnsetInput`, `InsertInput`, and expression types.
-
-## Using a Custom `Db` Instance
-
-If you already manage your own `MongoClient` lifecycle (for example, in serverless or multi-tenant environments), use `createAggregate(db)`:
+Create indexes on any registered collection with typed field paths (`1` or `-1`) and optional index settings (`name`, `unique`, `sparse`, `expireAfterSeconds`):
 
 ```ts
-import { MongoClient } from 'mongodb'
-import { createAggregate } from 'mongodb-wrapper'
+import { mongo } from 'mongodb-typed'
 
-const client = new MongoClient(process.env.MONGODB_URI!)
-const db = client.db(process.env.MONGODB_DATABASE!)
-
-export const mongo = createAggregate(db)
+const createdNames = await mongo.createIndexes('users', [
+  {
+    key: { email: 1 },
+    options: { unique: true },
+  },
+  {
+    key: { createdAt: -1 },
+    options: { name: 'idx_users_created_at' },
+  },
+])
 ```
+
+## Exports
+
+- `mongo`: ready-to-use wrapper instance configured internally via `process.env.MONGODB_URI` and `process.env.MONGODB_DATABASE`.
+- `ObjectId`: re-exported from `mongodb`.
+- Utility types: `MongoModelRegistry`, `CollectionKey`, `AggregateStageBuilder`, `StrictMatchFilter`, `StrictSort`, `StrictProjection`, `LookupOptions`, `LookupStage`, `FieldPath`, `FieldRef`, `FieldType`, `UnsetInput`, `InsertInput`, `IndexSortDirection`, `StrictIndexKeys`, `StrictIndexOptions`, `StrictIndexDefinition`, `CreateIndexesInput`, and expression types.
 
 ## License
 

@@ -4,10 +4,12 @@ import type {
   BulkWriteOptions,
   Collection,
   CountDocumentsOptions,
+  CreateIndexesOptions,
   Db,
   DeleteOptions,
   DeleteResult,
   Document,
+  IndexDescription,
   InsertManyResult,
   InsertOneOptions,
   InsertOneResult,
@@ -19,6 +21,7 @@ import type {
 import type {
   AggregateStageBuilder,
   CollectionKey,
+  CreateIndexesInput,
   FlattenDoc,
   InsertInput,
   LookupEqualityOptions,
@@ -201,6 +204,19 @@ export const createAggregate = (db: Db) => ({
     db
       .collection<Document>(String(key))
       .deleteMany(filter as Document, options),
+  createIndexes: <K extends CollectionKey>(
+    key: K,
+    indexes: CreateIndexesInput<ModelDocument<K>>,
+    options?: CreateIndexesOptions,
+  ): Promise<string[]> => {
+    const descriptions: IndexDescription[] = indexes.map((idx) => ({
+      key: idx.key as Record<string, 1 | -1>,
+      ...(idx.options ?? {}),
+    }))
+    return db
+      .collection<Document>(String(key))
+      .createIndexes(descriptions, options)
+  },
 })
 
 const uri = String(process.env.MONGODB_URI)

@@ -584,6 +584,28 @@ export type ApplyUnsetDoc<T, U> = FlattenDoc<
     : OmitAtPath<T, Extract<U, string>>
 >
 
+export type IndexSortDirection = 1 | -1
+
+export type StrictIndexKeys<T> = {
+  [P in FieldPath<T>]?: IndexSortDirection
+}
+
+export interface StrictIndexOptions {
+  name?: string
+  unique?: boolean
+  sparse?: boolean
+  expireAfterSeconds?: number
+}
+
+export interface StrictIndexDefinition<T extends Document> {
+  key: StrictIndexKeys<T>
+  options?: StrictIndexOptions
+}
+
+export type CreateIndexesInput<T extends Document> = ReadonlyArray<
+  StrictIndexDefinition<T>
+>
+
 export interface AggregateStageBuilder<
   TRoot extends Document,
   TCurrent extends Document = TRoot,
