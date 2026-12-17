@@ -32,7 +32,7 @@ If either variable is missing, an explicit error is thrown immediately on startu
 
 ## Setup: Registering Your Collections
 
-Extend `MongoModelRegistry` via TypeScript module augmentation in your project (for example, `src/types/mongo.d.ts` or any `.ts` file included by your `tsconfig.json`):
+Create a `mongo.d.ts` file at the root of your project to extend `MongoModelRegistry` via TypeScript module augmentation:
 
 ```ts
 import type { CommentModel } from '@/models/comment'
@@ -45,6 +45,14 @@ declare module 'mongodb-typed' {
     posts: PostModel
     users: UserModel
   }
+}
+```
+
+Make sure `mongo.d.ts` is included in your `tsconfig.json` if your `"include"` array doesn't already cover root `.d.ts` files:
+
+```json
+{
+  "include": ["mongo.d.ts", "src/**/*.ts"]
 }
 ```
 
@@ -73,7 +81,7 @@ Start any aggregation pipeline with `mongo.from('<collection>')`:
 ### Execution Methods
 
 - `.toArray(options?)`: returns `Promise<TCurrent[]>`
-- `.next(options?)`: returns `Promise<TCurrent | null>`
+- `.next(options?)`: returns `Promise<TCurrent null |>`
 
 ### Examples
 

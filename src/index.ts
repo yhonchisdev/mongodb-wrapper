@@ -37,6 +37,54 @@ import type {
 export { ObjectId } from 'mongodb'
 export * from './types'
 
+export interface MongoClientWrapper {
+  from<K extends CollectionKey>(
+    key: K,
+  ): AggregateStageBuilder<ModelDocument<K>, ModelDocument<K>>
+  countDocuments<K extends CollectionKey>(
+    key: K,
+    filter?: StrictMatchFilter<ModelDocument<K>>,
+    options?: CountDocumentsOptions,
+  ): Promise<number>
+  insertOne<K extends CollectionKey>(
+    key: K,
+    doc: InsertInput<ModelDocument<K>>,
+    options?: InsertOneOptions,
+  ): Promise<InsertOneResult<ModelDocument<K>>>
+  insertMany<K extends CollectionKey>(
+    key: K,
+    docs: ReadonlyArray<InsertInput<ModelDocument<K>>>,
+    options?: BulkWriteOptions,
+  ): Promise<InsertManyResult<ModelDocument<K>>>
+  updateOne<K extends CollectionKey>(
+    key: K,
+    filter: StrictMatchFilter<ModelDocument<K>>,
+    update: UpdateFilter<ModelDocument<K>> | ReadonlyArray<Document>,
+    options?: UpdateOptions,
+  ): Promise<UpdateResult<ModelDocument<K>>>
+  updateMany<K extends CollectionKey>(
+    key: K,
+    filter: StrictMatchFilter<ModelDocument<K>>,
+    update: UpdateFilter<ModelDocument<K>> | ReadonlyArray<Document>,
+    options?: UpdateOptions,
+  ): Promise<UpdateResult<ModelDocument<K>>>
+  deleteOne<K extends CollectionKey>(
+    key: K,
+    filter: StrictMatchFilter<ModelDocument<K>>,
+    options?: DeleteOptions,
+  ): Promise<DeleteResult>
+  deleteMany<K extends CollectionKey>(
+    key: K,
+    filter: StrictMatchFilter<ModelDocument<K>>,
+    options?: DeleteOptions,
+  ): Promise<DeleteResult>
+  createIndexes<K extends CollectionKey>(
+    key: K,
+    indexes: CreateIndexesInput<ModelDocument<K>>,
+    options?: CreateIndexesOptions,
+  ): Promise<string[]>
+}
+
 const buildStageRunner = <
   TRoot extends Document,
   TCurrent extends Document = TRoot,
@@ -128,7 +176,7 @@ const buildStageRunner = <
   }
 }
 
-export const createAggregate = (db: Db) => ({
+const createClientWrapper = (db: Db): MongoClientWrapper => ({
   from: <K extends CollectionKey>(
     key: K,
   ): AggregateStageBuilder<ModelDocument<K>, ModelDocument<K>> => {
@@ -233,4 +281,4 @@ if (!dbName) {
 const client = new MongoClient(uri)
 const db = client.db(dbName)
 
-export const mongo = createAggregate(db)
+export const mongo: MongoClientWrapper = createClientWrapper(db)
