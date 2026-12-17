@@ -1,0 +1,6 @@
+{
+  "plugins": [],
+  "singleQuote": true,
+  "jsxSingleQuote": true,
+  "semi": false
+}

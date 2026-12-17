@@ -1,0 +1,212 @@
+# mongodb-wrapper
+
+Type-safe MongoDB query and aggregation builder with zero boilerplate and full TypeScript inference.
+
+## Features
+
+- **Zero-config internal connection:** automatically validates and reads `MONGODB_URI` and `MONGODB_DATABASE` from `process.env`.
+- **Strict TypeScript inference:** full autocomplete for collection names, dot-notation field paths, operators, and projected/unwound/joined output types.
+- **Module augmentation:** decouple your database schemas from the wrapper by extending `MongoModelRegistry` in your own project.
+- **Clean, minimal API:** focused strictly on essential aggregation stages and CRUD helpers.
+- **ESM & CJS ready:** built with `tsup` and includes full `.d.ts` / `.d.cts` type declarations.
+
+## Installation
+
+```bash
+pnpm add mongodb-wrapper
+```
+
+## Environment Variables
+
+When importing `mongo`, `mongodb-wrapper` automatically validates that both required environment variables are defined and non-empty:
+
+```env
+MONGODB_URI=mongodb://localhost:27017
+MONGODB_DATABASE=my_database
+```
+
+If either variable is missing, an explicit error is thrown immediately on startup:
+
+- `Missing required environment variable: MONGODB_URI`
+- `Missing required environment variable: MONGODB_DATABASE`
+
+## Setup: Registering Your Collections
+
+Extend `MongoModelRegistry` via TypeScript module augmentation in your project (for example, `src/types/mongo.d.ts` or any `.ts` file included by your `tsconfig.json`):
+
+```ts
+import type { CommentModel } from '@/models/comment'
+import type { PostModel } from '@/models/post'
+import type { UserModel } from '@/models/user'
+
+declare module 'mongodb-wrapper' {
+  interface MongoModelRegistry {
+    comments: CommentModel
+    posts: PostModel
+    users: UserModel
+  }
+}
+```
+
+Once declared, `mongo.from(...)`, `mongo.insertOne(...)`, `mongo.updateOne(...)`, `StrictMatchFilter<T>`, `FieldPath<T>`, and all helper types automatically recognize your collections and their fields.
+
+## Aggregation Builder (`mongo.from`)
+
+Start any aggregation pipeline with `mongo.from('<collection>')`:
+
+### Available Stages
+
+| Method                    | MongoDB Stage | Description                                                                                                     |
+| ------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------- |
+| `.match(filter)`          | `$match`      | Strictly typed filter with `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$regex`, `$and`, `$or`, `$expr`. |
+| `.sort(sortSpec)`         | `$sort`       | Sort fields by `1` or `-1`.                                                                                     |
+| `.limit(count)`           | `$limit`      | Limit the number of returned documents.                                                                         |
+| `.skip(count)`            | `$skip`       | Skip a number of documents.                                                                                     |
+| `.unwind(path, options?)` | `$unwind`     | Deconstruct an array field (`'$field'`). Automatically narrows the array type to its element type.              |
+| `.lookup(options)`        | `$lookup`     | Equality join or correlated sub-pipeline join (`from`, `let`, `pipeline`, `as`).                                |
+| `.project(projection)`    | `$project`    | Reshape documents (`1`, `0`, `true`, `false`, or expressions).                                                  |
+| `.addFields(fields)`      | `$addFields`  | Add computed fields and merge them into the inferred document type.                                             |
+| `.set(fields)`            | `$set`        | Alias for adding/updating computed fields with inferred types.                                                  |
+| `.unset(fields)`          | `$unset`      | Remove one or more fields (`'field'` or `['a', 'b.c']`) and omit them from the inferred type.                   |
+| `.group(groupSpec)`       | `$group`      | Group documents by `_id` and accumulators (`$sum`, `$avg`, `$min`, `$max`, `$first`, `$last`).                  |
+
+### Execution Methods
+
+- `.toArray(options?)`: returns `Promise<TCurrent[]>`
+- `.next(options?)`: returns `Promise<TCurrent | null>`
+
+### Examples
+
+#### Basic query with filtering, sorting, and pagination
+
+```ts
+import { mongo } from 'mongodb-wrapper'
+
+const posts = await mongo
+  .from('posts')
+  .match({ published: true })
+  .sort({ createdAt: -1 })
+  .skip(0)
+  .limit(10)
+  .toArray()
+```
+
+#### Equality `$lookup` + `$unwind`
+
+```ts
+import { mongo } from 'mongodb-wrapper'
+
+const postsWithAuthor = await mongo
+  .from('posts')
+  .match({ published: true })
+  .lookup({
+    from: 'users',
+    localField: 'authorId',
+    foreignField: '_id',
+    as: 'author',
+  })
+  .unwind('$author', { preserveNullAndEmptyArrays: true })
+  .toArray()
+```
+
+#### Sub-pipeline `$lookup` with `let` and `$count`
+
+```ts
+import { mongo } from 'mongodb-wrapper'
+
+const postsWithCommentsCount = await mongo
+  .from('posts')
+  .lookup({
+    from: 'comments',
+    let: { postId: '$_id' },
+    pipeline: [
+      { $match: { $expr: { $eq: ['$postId', '$$postId'] } } },
+      { $count: 'count' },
+    ],
+    as: 'commentsCount',
+  })
+  .toArray()
+```
+
+#### Computed fields with `$set`, `$ifNull`, `$toString`, and `$unset`
+
+```ts
+import { mongo } from 'mongodb-wrapper'
+
+const result = await mongo
+  .from('posts')
+  .set({
+    id: { $toString: '$_id' },
+    totalComments: { $ifNull: [{ $first: '$commentsCount.count' }, 0] },
+  })
+  .unset(['commentsCount'])
+  .toArray()
+```
+
+## CRUD Operations
+
+All CRUD helpers are strongly typed against your registered collections:
+
+```ts
+import { mongo, ObjectId } from 'mongodb-wrapper'
+
+// Count documents
+const total = await mongo.countDocuments('posts', { published: true })
+
+// Insert one
+const inserted = await mongo.insertOne('posts', {
+  title: 'Hello World',
+  published: true,
+})
+
+// Insert many
+await mongo.insertMany('posts', [
+  { title: 'First Post', published: true },
+  { title: 'Second Post', published: false },
+])
+
+// Update one
+await mongo.updateOne(
+  'posts',
+  { _id: new ObjectId(inserted.insertedId) },
+  { $set: { published: false } },
+)
+
+// Update many
+await mongo.updateMany(
+  'posts',
+  { published: true },
+  { $set: { featured: true } },
+)
+
+// Delete one
+await mongo.deleteOne('posts', { _id: inserted.insertedId })
+
+// Delete many
+await mongo.deleteMany('posts', { published: false })
+```
+
+## Exports
+
+- `mongo`: ready-to-use wrapper instance configured via `process.env.MONGODB_URI` and `process.env.MONGODB_DATABASE`.
+- `createAggregate(db)`: factory to create a wrapper instance from an existing MongoDB `Db`.
+- `ObjectId`: re-exported from `mongodb`.
+- Utility types: `MongoModelRegistry`, `CollectionKey`, `AggregateStageBuilder`, `StrictMatchFilter`, `StrictSort`, `StrictProjection`, `LookupOptions`, `LookupStage`, `FieldPath`, `FieldRef`, `FieldType`, `UnsetInput`, `InsertInput`, and expression types.
+
+## Using a Custom `Db` Instance
+
+If you already manage your own `MongoClient` lifecycle (for example, in serverless or multi-tenant environments), use `createAggregate(db)`:
+
+```ts
+import { MongoClient } from 'mongodb'
+import { createAggregate } from 'mongodb-wrapper'
+
+const client = new MongoClient(process.env.MONGODB_URI!)
+const db = client.db(process.env.MONGODB_DATABASE!)
+
+export const mongo = createAggregate(db)
+```
+
+## License
+
+MIT
