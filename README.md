@@ -8,7 +8,7 @@ Type-safe MongoDB query and aggregation builder with zero boilerplate and full T
 - **Strict TypeScript inference:** full autocomplete for collection names, dot-notation field paths, operators, and projected/unwound/joined output types.
 - **Module augmentation:** decouple your database schemas from the wrapper by extending `MongoModelRegistry` in your own project.
 - **Clean, minimal API:** focused strictly on essential aggregation stages, CRUD helpers, and index creation without exposing `db`.
-- **ESM & CJS ready:** built with `tsup` and includes full `.d.ts` / `.d.cts` type declarations.
+- **ESM & CJS ready:** built with `tsdown` and includes full `.d.mts` / `.d.cts` type declarations.
 
 ## Installation
 
@@ -196,7 +196,7 @@ await mongo.deleteMany('posts', { published: false })
 
 ## Indexes
 
-Create indexes on any registered collection with typed field paths (`1` or `-1`) and optional index settings (`name`, `unique`, `sparse`, `expireAfterSeconds`):
+Create indexes on any registered collection with typed field paths (`1`, `-1`, or `'text'`) and optional `unique`:
 
 ```ts
 import { mongo } from 'mongodb-typed'
@@ -204,11 +204,13 @@ import { mongo } from 'mongodb-typed'
 const createdNames = await mongo.createIndexes('users', [
   {
     key: { email: 1 },
-    options: { unique: true },
+    unique: true,
   },
   {
     key: { createdAt: -1 },
-    options: { name: 'idx_users_created_at' },
+  },
+  {
+    key: { bio: 'text' },
   },
 ])
 ```
@@ -217,7 +219,7 @@ const createdNames = await mongo.createIndexes('users', [
 
 - `mongo`: ready-to-use wrapper instance configured internally via `process.env.MONGODB_URI` and `process.env.MONGODB_DATABASE`.
 - `ObjectId`: re-exported from `mongodb`.
-- Utility types: `MongoModelRegistry`, `CollectionKey`, `AggregateStageBuilder`, `StrictMatchFilter`, `StrictSort`, `StrictProjection`, `LookupOptions`, `LookupStage`, `FieldPath`, `FieldRef`, `FieldType`, `UnsetInput`, `InsertInput`, `IndexSortDirection`, `StrictIndexKeys`, `StrictIndexOptions`, `StrictIndexDefinition`, `CreateIndexesInput`, and expression types.
+- Utility types: `MongoModelRegistry`, `CollectionKey`, `AggregateStageBuilder`, `StrictMatchFilter`, `StrictSort`, `StrictProjection`, `LookupOptions`, `LookupStage`, `FieldPath`, `FieldRef`, `FieldType`, `UnsetInput`, `InsertInput`, `IndexSortDirection`, `StrictIndexKeys`, `StrictIndexDefinition`, `CreateIndexesInput`, and expression types.
 
 ## License
 

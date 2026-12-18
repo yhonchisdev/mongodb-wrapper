@@ -19,18 +19,29 @@ import type {
 } from 'mongodb'
 import type {
   AggregateStageBuilder,
+  ApplyUnsetDoc,
   CollectionKey,
   CreateIndexesInput,
+  FieldExprInput,
   FlattenDoc,
   InsertInput,
   LookupEqualityOptions,
   LookupLet,
   LookupOptions,
   LookupStage,
+  MapAsOf,
+  MapElementDoc,
+  MapExpr,
+  MapFieldExpr,
+  MapInputRef,
+  MergeSetDoc,
   ModelDocument,
   ResolveLookupItem,
+  SetObjectInput,
   StrictMatchFilter,
+  UnsetInput,
   Unwound,
+  ValidateSetFields,
 } from './types'
 export { ObjectId } from 'mongodb'
 export * from './types'
@@ -93,6 +104,78 @@ const buildStageRunner = <
     stage: Document,
   ): AggregateStageBuilder<TRoot, TNext> =>
     buildStageRunner<TRoot, TNext>(collection, [...pipeline, stage])
+
+  function addFields<
+    TFieldKey extends string,
+    TInput extends MapInputRef<TCurrent>,
+    TAs extends string,
+  >(
+    fields: Record<TFieldKey, MapFieldExpr<TCurrent, TInput, TAs>> &
+      SetObjectInput<TCurrent, TCurrent, TAs>,
+  ): AggregateStageBuilder<
+    TRoot,
+    FlattenDoc<
+      Omit<TCurrent, TFieldKey> &
+        Record<TFieldKey, Array<MapElementDoc<TCurrent, TInput>>>
+    >
+  >
+  function addFields<
+    const F extends Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    > = Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    >,
+  >(
+    fields: F &
+      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
+      ValidateSetFields<F>,
+  ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
+  function addFields<TNext extends Document>(
+    fields: Document,
+  ): AggregateStageBuilder<TRoot, TNext> {
+    return pushStage<TNext>({ $addFields: fields })
+  }
+
+  function set<
+    TFieldKey extends string,
+    TInput extends MapInputRef<TCurrent>,
+    TAs extends string,
+  >(
+    fields: Record<TFieldKey, MapFieldExpr<TCurrent, TInput, TAs>> &
+      SetObjectInput<TCurrent, TCurrent, TAs>,
+  ): AggregateStageBuilder<
+    TRoot,
+    FlattenDoc<
+      Omit<TCurrent, TFieldKey> &
+        Record<TFieldKey, Array<MapElementDoc<TCurrent, TInput>>>
+    >
+  >
+  function set<
+    const F extends Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    > = Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    >,
+  >(
+    fields: F &
+      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
+      ValidateSetFields<F>,
+  ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
+  function set<TNext extends Document>(
+    fields: Document,
+  ): AggregateStageBuilder<TRoot, TNext> {
+    return pushStage<TNext>({ $set: fields })
+  }
+
+  function unset<TFields extends UnsetInput<TCurrent>>(
+    fields: TFields,
+  ): AggregateStageBuilder<TRoot, ApplyUnsetDoc<TCurrent, TFields>> {
+    return pushStage<ApplyUnsetDoc<TCurrent, TFields>>({ $unset: fields })
+  }
 
   return {
     match: (filter) => pushStage<TCurrent>({ $match: filter }),
@@ -161,9 +244,9 @@ const buildStageRunner = <
     },
     project: <TOut extends Document>(projection: Document) =>
       pushStage<TOut>({ $project: projection }),
-    addFields: (fields) => pushStage({ $addFields: fields }),
-    set: (fields) => pushStage({ $set: fields }),
-    unset: (fields) => pushStage({ $unset: fields }),
+    addFields,
+    set,
+    unset,
     group: <TOut extends Document>(groupSpec: Document) =>
       pushStage<TOut>({ $group: groupSpec }),
     next: (options?: AggregateOptions) =>

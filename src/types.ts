@@ -21,13 +21,23 @@ export type PrimitiveLeaf =
 
 type LeafValue = string | PrimitiveLeaf
 
+type IsOpaqueLeaf<V> = [V] extends [LeafValue]
+  ? true
+  : V extends ObjectId
+    ? true
+    : false
+
+export type FlattenDoc<T> = {
+  -readonly [K in keyof T]: T[K]
+}
+
 export type FieldPath<T> = {
   [K in Extract<keyof T, string>]: string extends K
     ? string
-    : T[K] extends LeafValue
+    : IsOpaqueLeaf<T[K]> extends true
       ? K
       : T[K] extends ReadonlyArray<infer U>
-        ? U extends LeafValue
+        ? IsOpaqueLeaf<U> extends true
           ? K
           : K | `${K}.${FieldPath<U>}`
         : K | `${K}.${FieldPath<T[K]>}`
@@ -48,6 +58,14 @@ export type FieldType<T, P extends string> = string extends P
         ? U
         : T[P]
       : string
+
+export type ArrayFieldKey<T> = {
+  [K in Extract<keyof T, string>]: T[K] extends ReadonlyArray<infer _>
+    ? K
+    : PrimitiveLeaf
+}[Extract<keyof T, string>]
+
+export type ArrayFieldRef<T> = `$${Extract<ArrayFieldKey<T>, string>}`
 
 export type ArrayCountRef<T> = {
   [K in Extract<keyof T, string>]: T[K] extends ReadonlyArray<Document>
@@ -70,53 +88,6 @@ export type ElementOfArrayField<T, K extends string> = K extends keyof T
     ? U
     : T[K]
   : Document
-
-export type MapVarPaths<TElement, TAs extends string> =
-  | `$$${TAs}`
-  | `$$${TAs}.${FieldPath<TElement>}`
-
-export type MapToStringExpr<TElement, TAs extends string> = {
-  $toString: MapVarPaths<TElement, TAs>
-}
-
-export type MapLeafExpr<TElement, TAs extends string> =
-  | MapToStringExpr<TElement, TAs>
-  | MapVarPaths<TElement, TAs>
-  | PrimitiveLeaf
-
-export type MapPatchObject<TElement, TAs extends string> = {
-  [K in Extract<keyof TElement, string>]?:
-    | MapLeafExpr<TElement, TAs>
-    | Record<string, MapLeafExpr<TElement, TAs>>
-} & {
-  [key: string]:
-    | MapLeafExpr<TElement, TAs>
-    | Record<string, MapLeafExpr<TElement, TAs>>
-}
-
-export type MergeObjectsExpr<TElement, TAs extends string> = {
-  $mergeObjects: [`$$${TAs}`, MapPatchObject<TElement, TAs>]
-}
-
-export type MapVariant<TElement, TInput extends string, TAs extends string> = {
-  input: TInput
-  as: TAs
-  in:
-    | MergeObjectsExpr<TElement, TAs>
-    | MapLeafExpr<TElement, TAs>
-    | MapPatchObject<TElement, TAs>
-}
-
-export type ArrayMapEntries<T> = {
-  [K in Extract<keyof T, string>]: {
-    $map:
-      | MapVariant<ElementOfArrayField<T, K>, `$${K}`, 'photo'>
-      | MapVariant<ElementOfArrayField<T, K>, `$${K}`, 'item'>
-      | MapVariant<ElementOfArrayField<T, K>, `$${K}`, 'doc'>
-  }
-}
-
-export type MapExpr<T> = ArrayMapEntries<T>[Extract<keyof T, string>]
 
 export type ToStringExpr<T> = {
   $toString: FieldRef<T>
@@ -146,22 +117,59 @@ export type LastExpr<T> = {
   $last: ExprRef<T> | PrimitiveLeaf
 }
 
+export type ArrayElemAtExpr<T> = {
+  $arrayElemAt: [ArrayFieldRef<T>, number]
+}
+
+export type StrictScalarOrRef<T> = FieldRef<T> | PrimitiveLeaf
+
+export type IfNullFallbackDoc<T> = {
+  [key: string]:
+    | StrictScalarOrRef<T>
+    | ExprRef<T>
+    | Exclude<OperatorExpr<T>, ToStringExpr<T>>
+}
+
+export type StrictElemFallback<T, Elem> = Elem extends object
+  ? {
+      [K in Extract<keyof Elem, string>]?:
+        | Elem[K]
+        | FieldRef<T>
+        | Exclude<OperatorExpr<T>, ToStringExpr<T>>
+    }
+  : IfNullFallbackDoc<T>
+
 export type IfNullTarget<T> =
   | ExprRef<T>
+  | ArrayElemAtExpr<T>
   | FirstExpr<T>
   | LastExpr<T>
   | ToStringExpr<T>
   | PrimitiveLeaf
 
-export type IfNullFallback<T> =
-  | ExprRef<T>
-  | FirstExpr<T>
-  | LastExpr<T>
-  | ToStringExpr<T>
-  | PrimitiveLeaf
+export type IfNullFallback<T, Target = IfNullTarget<T>> =
+  Target extends ArrayElemAtExpr<T>
+    ?
+        | StrictElemFallback<T, InferArrayElemAt<T, Target['$arrayElemAt'][0]>>
+        | ExprRef<T>
+        | ArrayElemAtExpr<T>
+        | FirstExpr<T>
+        | LastExpr<T>
+        | ToStringExpr<T>
+        | PrimitiveLeaf
+    :
+        | ExprRef<T>
+        | ArrayElemAtExpr<T>
+        | FirstExpr<T>
+        | LastExpr<T>
+        | ToStringExpr<T>
+        | IfNullFallbackDoc<T>
+        | PrimitiveLeaf
 
 export type IfNullExpr<T> = {
-  $ifNull: [IfNullTarget<T>, IfNullFallback<T>]
+  $ifNull:
+    | [ArrayElemAtExpr<T>, IfNullFallback<T, ArrayElemAtExpr<T>>]
+    | [Exclude<IfNullTarget<T>, ArrayElemAtExpr<T>>, IfNullFallback<T>]
 }
 
 export type OperatorExpr<T> =
@@ -172,10 +180,8 @@ export type OperatorExpr<T> =
   | MaxExpr<T>
   | FirstExpr<T>
   | LastExpr<T>
+  | ArrayElemAtExpr<T>
   | IfNullExpr<T>
-  | MapExpr<T>
-
-export type StrictScalarOrRef<T> = FieldRef<T> | PrimitiveLeaf
 
 export type StrictNestedLeaf<T> =
   | Exclude<OperatorExpr<T>, ToStringExpr<T>>
@@ -189,34 +195,229 @@ export type StrictNestedDoc<T> = {
       }
 }
 
-export type FieldExprInput<T> =
-  | ToStringExpr<T>
-  | Exclude<OperatorExpr<T>, ToStringExpr<T>>
-  | StrictScalarOrRef<T>
-  | StrictNestedDoc<T>
+export type MapInputRef<T extends Document> = ArrayFieldRef<T>
 
-export type SetObjectInput<TCurrent extends Document, TTarget> = {
-  [K in Extract<keyof TTarget, string>]?: TTarget[K] extends ReadonlyArray<
-    infer _
-  >
-    ? FieldExprInput<TCurrent>
-    : TTarget[K] extends Document
-      ? SetObjectInput<TCurrent, TTarget[K]> | FieldExprInput<TCurrent>
-      : FieldExprInput<TCurrent>
-} & {
-  [key: string]: FieldExprInput<TCurrent>
-}
+export type MapElementDoc<
+  T extends Document,
+  TInput extends string,
+> = TInput extends `$${infer P}` ? ElementOfArrayField<T, P> : Document
 
 export type ResolveMapInputElement<T, Ref> = Ref extends `$${infer P}`
   ? ElementOfArrayField<T, P>
   : Document
+
+export type MapElementPath<TElement> =
+  IsOpaqueLeaf<TElement> extends true
+    ? string
+    : {
+        [K in Extract<keyof TElement, string>]: string extends K
+          ? string
+          : IsOpaqueLeaf<TElement[K]> extends true
+            ? K
+            : TElement[K] extends ReadonlyArray<infer U>
+              ? IsOpaqueLeaf<U> extends true
+                ? K
+                : K | `${K}.${MapElementPath<U>}`
+              : K | `${K}.${MapElementPath<TElement[K]>}`
+      }[Extract<keyof TElement, string>]
+
+export type MapRootVarRef<TAs extends string> = `$$${TAs}`
+
+export type MapPropVarRef<TElement, TAs extends string> =
+  IsOpaqueLeaf<TElement> extends true
+    ? `$$${TAs}.${string}`
+    : `$$${TAs}.${MapElementPath<TElement>}`
+
+export type MapVarRefFor<TElement, TAs extends string> =
+  | MapRootVarRef<TAs>
+  | MapPropVarRef<TElement, TAs>
+
+export type MapVarRef<TElement, TAs extends string> = MapVarRefFor<
+  TElement,
+  TAs
+>
+
+export type MapToStringFor<TElement, TAs extends string> = {
+  $toString: MapPropVarRef<TElement, TAs>
+}
+
+export type MapToStringExpr<TElement, TAs extends string> = MapToStringFor<
+  TElement,
+  TAs
+>
+
+export type MapLeafExpr<TElement, TAs extends string> =
+  | MapToStringFor<TElement, TAs>
+  | MapPropVarRef<TElement, TAs>
+  | PrimitiveLeaf
+
+export type MapOverrideFor<TElement, TAs extends string> = {
+  [K in Extract<keyof TElement, string>]?: MapLeafExpr<TElement, TAs>
+} & {
+  [key: string]: MapLeafExpr<TElement, TAs>
+}
+
+export type MapOverrideDoc<TElement, TAs extends string> = {
+  [K in Extract<keyof TElement, string>]?:
+    | MapLeafExpr<TElement, TAs>
+    | Record<string, MapLeafExpr<TElement, TAs>>
+} & {
+  [key: string]:
+    | MapLeafExpr<TElement, TAs>
+    | Record<string, MapLeafExpr<TElement, TAs>>
+}
+
+export type MapMergeObjectsFor<TElement, TAs extends string> = {
+  $mergeObjects: [MapRootVarRef<TAs>, MapOverrideFor<TElement, TAs>]
+}
+
+export type MapMergeObjectsExpr<
+  TElement,
+  TAs extends string,
+> = MapMergeObjectsFor<TElement, TAs>
+
+export type MapInExpr<TElement, TAs extends string> =
+  | MapMergeObjectsFor<TElement, TAs>
+  | MapLeafExpr<TElement, TAs>
+  | MapOverrideDoc<TElement, TAs>
+
+export interface TypedMapSpec<
+  T extends Document,
+  TInput extends MapInputRef<T>,
+  TAs extends string,
+> {
+  input: TInput
+  as: TAs
+  in:
+    | MapMergeObjectsFor<MapElementDoc<T, TInput>, TAs>
+    | MapToStringFor<MapElementDoc<T, TInput>, TAs>
+    | MapPropVarRef<MapElementDoc<T, TInput>, TAs>
+}
+
+export type MapFieldExpr<
+  T extends Document,
+  TInput extends MapInputRef<T>,
+  TAs extends string,
+> = {
+  $map: TypedMapSpec<T, TInput, TAs>
+}
+
+export interface MapSpec<
+  T extends Document,
+  TInput extends ArrayFieldRef<T> = ArrayFieldRef<T>,
+  TAs extends string = string,
+> {
+  input: TInput
+  as: TAs & string
+  in: MapInExpr<ResolveMapInputElement<T, NoInfer<TInput>>, NoInfer<TAs>>
+}
+
+export interface MapExpr<
+  T extends Document = Document,
+  TAs extends string = string,
+> {
+  $map: MapSpec<T, ArrayFieldRef<T>, TAs>
+}
+
+export type ContextualMapExpr<
+  T extends Document,
+  TInput extends ArrayFieldRef<T>,
+  TAs extends string,
+> = {
+  $map: {
+    input: TInput
+    as: TAs
+    in: MapInExpr<ResolveMapInputElement<T, TInput>, TAs>
+  }
+}
+
+export type FieldExprInput<T, TAs extends string = string> =
+  | ToStringExpr<T>
+  | Exclude<OperatorExpr<T>, ToStringExpr<T>>
+  | StrictScalarOrRef<T>
+  | StrictNestedDoc<T>
+  | (T extends Document ? MapExpr<T, TAs> : Document)
+
+export type SetObjectInput<
+  TCurrent extends Document,
+  TTarget,
+  TAs extends string = string,
+> = {
+  [K in Extract<keyof TTarget, string>]?: TTarget[K] extends ReadonlyArray<
+    infer _
+  >
+    ? K extends Extract<ArrayFieldKey<TCurrent>, string>
+      ? FieldExprInput<TCurrent, TAs> | MapFieldExpr<TCurrent, `$${K}`, TAs>
+      : FieldExprInput<TCurrent, TAs>
+    : TTarget[K] extends Document
+      ?
+          | SetObjectInput<TCurrent, TTarget[K], TAs>
+          | FieldExprInput<TCurrent, TAs>
+      : FieldExprInput<TCurrent, TAs>
+}
+
+export type MapAsOf<F> = {
+  [K in keyof F]: F[K] extends { $map: { as: infer TAs extends string } }
+    ? TAs
+    : string
+}[keyof F]
+
+export type ValidateMapOverride<
+  TAs extends string,
+  Override,
+> = Override extends Document
+  ? {
+      [K in keyof Override]: Override[K] extends { $toString: infer S }
+        ? {
+            $toString: S extends `$$${TAs}.${string}` ? S : `$$${TAs}.${string}`
+          }
+        : Override[K] extends string
+          ? Override[K] extends `$$${TAs}` | `$$${TAs}.${string}`
+            ? Override[K]
+            : `$$${TAs}.${string}`
+          : Override[K]
+    }
+  : Override
+
+export type ValidateMapIn<TAs extends string, TIn> = TIn extends {
+  $mergeObjects: [infer Base, infer Override]
+}
+  ? {
+      $mergeObjects: [
+        Base extends `$$${TAs}` ? Base : `$$${TAs}`,
+        ValidateMapOverride<TAs, Override>,
+      ]
+    }
+  : TIn extends { $toString: infer S }
+    ? {
+        $toString: S extends `$$${TAs}.${string}` ? S : `$$${TAs}.${string}`
+      }
+    : TIn extends string
+      ? TIn extends `$$${TAs}` | `$$${TAs}.${string}`
+        ? TIn
+        : `$$${TAs}`
+      : TIn
+
+export type ValidateSetFields<F> = {
+  [K in keyof F]: F[K] extends {
+    $map: { input: infer TInput; as: infer TAs extends string; in: infer TIn }
+  }
+    ? {
+        $map: {
+          input: TInput
+          as: TAs
+          in: ValidateMapIn<TAs, TIn>
+        }
+      }
+    : F[K]
+}
 
 export type InferMapItemValue<TElement, TAs extends string, V> = V extends {
   $toString: string
 }
   ? string
   : V extends `$$${TAs}.${infer P}`
-    ? P extends FieldPath<TElement>
+    ? P extends MapElementPath<TElement>
       ? FieldType<TElement, P>
       : string
     : V extends `$$${TAs}`
@@ -252,23 +453,35 @@ export type InferMapResult<T, TInput, TAs extends string, TIn> = TIn extends {
     >
   : Array<InferMapItemValue<ResolveMapInputElement<T, TInput>, TAs, TIn>>
 
+export type InferArrayElemAt<T, ArrRef> = ArrRef extends `$${infer P}`
+  ? P extends keyof T
+    ? T[P] extends ReadonlyArray<infer U>
+      ? U
+      : string
+    : FieldType<T, P>
+  : string
+
 export type InferIfNullFallback<T, F> = F extends `$${string}.count`
   ? number
   : F extends FieldRef<T>
     ? ResolveRef<T, F>
-    : F extends { $toString: FieldRef<T> }
-      ? string
-      : F extends { $first: infer FirstRef }
-        ? FirstRef extends `$${string}.count`
-          ? number
-          : ResolveRef<T, FirstRef>
-        : F extends { $last: infer LastRef }
-          ? LastRef extends `$${string}.count`
+    : F extends { $arrayElemAt: [infer ArrRef, number] }
+      ? InferArrayElemAt<T, ArrRef>
+      : F extends { $toString: FieldRef<T> }
+        ? string
+        : F extends { $first: infer FirstRef }
+          ? FirstRef extends `$${string}.count`
             ? number
-            : ResolveRef<T, LastRef>
-          : F extends PrimitiveLeaf
-            ? F
-            : number
+            : ResolveRef<T, FirstRef>
+          : F extends { $last: infer LastRef }
+            ? LastRef extends `$${string}.count`
+              ? number
+              : ResolveRef<T, LastRef>
+            : F extends PrimitiveLeaf
+              ? F
+              : F extends object
+                ? InferNestedExpr<T, F>
+                : number
 
 export type InferNestedExpr<T, O> = {
   [K in keyof O]: InferExprValue<T, O[K]>
@@ -282,48 +495,48 @@ export type InferExprValue<T, V> = V extends {
   }
 }
   ? InferMapResult<T, MInput, MAs, MIn>
-  : V extends { $toString: FieldRef<T> }
-    ? string
-    : V extends FieldRef<T>
-      ? ResolveRef<T, V>
-      : V extends { $sum: ExprRef<T> | number }
-        ? number
-        : V extends { $avg: ExprRef<T> | number }
+  : V extends { $arrayElemAt: [infer ArrRef, number] }
+    ? InferArrayElemAt<T, ArrRef>
+    : V extends { $toString: FieldRef<T> }
+      ? string
+      : V extends FieldRef<T>
+        ? ResolveRef<T, V>
+        : V extends { $sum: ExprRef<T> | number }
           ? number
-          : V extends { $min: infer MinVal }
-            ? MinVal extends ExprRef<T>
-              ? ResolveRef<T, MinVal>
-              : MinVal
-            : V extends { $max: infer MaxVal }
-              ? MaxVal extends ExprRef<T>
-                ? ResolveRef<T, MaxVal>
-                : MaxVal
-              : V extends { $first: infer FirstVal }
-                ? FirstVal extends `$${string}.count`
-                  ? number
-                  : FirstVal extends ExprRef<T>
-                    ? ResolveRef<T, FirstVal>
-                    : FirstVal
-                : V extends { $last: infer LastVal }
-                  ? LastVal extends `$${string}.count`
+          : V extends { $avg: ExprRef<T> | number }
+            ? number
+            : V extends { $min: infer MinVal }
+              ? MinVal extends ExprRef<T>
+                ? ResolveRef<T, MinVal>
+                : MinVal
+              : V extends { $max: infer MaxVal }
+                ? MaxVal extends ExprRef<T>
+                  ? ResolveRef<T, MaxVal>
+                  : MaxVal
+                : V extends { $first: infer FirstVal }
+                  ? FirstVal extends `$${string}.count`
                     ? number
-                    : LastVal extends ExprRef<T>
-                      ? ResolveRef<T, LastVal>
-                      : LastVal
-                  : V extends { $ifNull: [IfNullTarget<T>, infer FallbackVal] }
-                    ? InferIfNullFallback<T, FallbackVal>
-                    : V extends PrimitiveLeaf
-                      ? V
-                      : V extends object
-                        ? InferNestedExpr<T, V>
-                        : string
+                    : FirstVal extends ExprRef<T>
+                      ? ResolveRef<T, FirstVal>
+                      : FirstVal
+                  : V extends { $last: infer LastVal }
+                    ? LastVal extends `$${string}.count`
+                      ? number
+                      : LastVal extends ExprRef<T>
+                        ? ResolveRef<T, LastVal>
+                        : LastVal
+                    : V extends {
+                          $ifNull: [IfNullTarget<T>, infer FallbackVal]
+                        }
+                      ? InferIfNullFallback<T, FallbackVal>
+                      : V extends PrimitiveLeaf
+                        ? V
+                        : V extends object
+                          ? InferNestedExpr<T, V>
+                          : string
 
 export type InferredFields<T, F extends Record<string, FieldExprInput<T>>> = {
   [K in keyof F]: InferExprValue<T, F[K]>
-}
-
-export type FlattenDoc<T> = {
-  [K in keyof T]: T[K]
 }
 
 export type MergeFieldValue<Existing, Incoming> = Existing extends LeafValue
@@ -338,10 +551,10 @@ export type MergeFieldValue<Existing, Incoming> = Existing extends LeafValue
 
 export type MergeSetDoc<
   TCurrent extends Document,
-  F extends Record<string, FieldExprInput<TCurrent>>,
+  F extends Record<string, Document | string | PrimitiveLeaf>,
 > = FlattenDoc<
   Omit<TCurrent, keyof F> & {
-    [K in keyof F]: K extends keyof TCurrent
+    -readonly [K in keyof F]: K extends keyof TCurrent
       ? MergeFieldValue<TCurrent[K], InferExprValue<TCurrent, F[K]>>
       : InferExprValue<TCurrent, F[K]>
   }
@@ -439,11 +652,49 @@ export type MatchFilter<
 
 export type CountFieldName = 'count'
 
+export type LookupGroupAccumulator<TForeign extends Document> =
+  | SumExpr<TForeign>
+  | AvgExpr<TForeign>
+  | MinExpr<TForeign>
+  | MaxExpr<TForeign>
+  | FirstExpr<TForeign>
+  | LastExpr<TForeign>
+
+export type LookupGroupId<
+  TForeign extends Document,
+  TLet = Record<string, FieldRef<Document>>,
+> =
+  | number
+  | boolean
+  | null
+  | FieldRef<TForeign>
+  | LetVarRef<TLet>
+  | Record<
+      string,
+      number | boolean | null | FieldRef<TForeign> | LetVarRef<TLet>
+    >
+
+export type LookupGroupSpec<
+  TForeign extends Document,
+  TLet = Record<string, FieldRef<Document>>,
+> = {
+  _id: LookupGroupId<TForeign, TLet>
+} & {
+  [key: string]:
+    | LookupGroupAccumulator<TForeign>
+    | LookupGroupId<TForeign, TLet>
+}
+
+export type UnsetPath<T> = FieldPath<T>
+
+export type UnsetInput<T> = UnsetPath<T> | ReadonlyArray<UnsetPath<T>>
+
 export interface LookupStage<
   TForeign extends Document,
   TLet = Record<string, FieldRef<Document>>,
 > {
   $match?: MatchFilter<TForeign, TLet>
+  $group?: LookupGroupSpec<TForeign, TLet>
   $sort?: StrictSort<TForeign>
   $limit?: number
   $skip?: number
@@ -502,9 +753,56 @@ export type PipelineCountItem<TPipeline> =
       : string
     : string
 
+export type GroupResultFieldType<
+  TForeign extends Document,
+  Expr,
+> = Expr extends { $sum: number | ExprRef<TForeign> }
+  ? number
+  : Expr extends { $avg: number | ExprRef<TForeign> }
+    ? number
+    : Expr extends { $min: infer MinV }
+      ? MinV extends FieldRef<TForeign>
+        ? ResolveRef<TForeign, MinV>
+        : MinV
+      : Expr extends { $max: infer MaxV }
+        ? MaxV extends FieldRef<TForeign>
+          ? ResolveRef<TForeign, MaxV>
+          : MaxV
+        : Expr extends { $first: infer FirstV }
+          ? FirstV extends FieldRef<TForeign>
+            ? ResolveRef<TForeign, FirstV>
+            : FirstV
+          : Expr extends { $last: infer LastV }
+            ? LastV extends FieldRef<TForeign>
+              ? ResolveRef<TForeign, LastV>
+              : LastV
+            : number
+
+export type InferGroupOutput<TForeign extends Document, TGroup> =
+  TGroup extends Record<string, object | number | string | boolean | null>
+    ? {
+        [K in Exclude<
+          Extract<keyof TGroup, string>,
+          '_id'
+        >]: GroupResultFieldType<TForeign, TGroup[K]>
+      }
+    : Record<string, number>
+
+export type PipelineGroupItem<TForeign extends Document, TPipeline> =
+  TPipeline extends ReadonlyArray<infer S>
+    ? S extends { $group: infer G }
+      ? FlattenDoc<InferGroupOutput<TForeign, G>>
+      : string
+    : string
+
 export type ResolveLookupItem<TForeignKey extends CollectionKey, TPipeline> =
   PipelineCountItem<TPipeline> extends string
-    ? ModelDocument<NoInfer<TForeignKey>>
+    ? PipelineGroupItem<
+        ModelDocument<NoInfer<TForeignKey>>,
+        TPipeline
+      > extends string
+      ? ModelDocument<NoInfer<TForeignKey>>
+      : PipelineGroupItem<ModelDocument<NoInfer<TForeignKey>>, TPipeline>
     : PipelineCountItem<TPipeline>
 
 type StripLeadingDollar<P extends string> = P extends `$${infer Rest}`
@@ -535,10 +833,6 @@ export type Unwound<T, P extends string> = UnwoundInner<
   T,
   StripLeadingDollar<P>
 >
-
-export type UnsetPath<T> = FieldPath<T>
-
-export type UnsetInput<T> = UnsetPath<T> | ReadonlyArray<UnsetPath<T>>
 
 export type OmitAtPath<
   Obj,
@@ -636,11 +930,59 @@ export interface AggregateStageBuilder<
     projection: StrictProjection<TCurrent> &
       Record<string, ProjectionFlag | FieldExprInput<TCurrent> | Document>,
   ): AggregateStageBuilder<TRoot, TOut>
-  addFields<F extends Record<string, FieldExprInput<TCurrent>>>(
-    fields: F & SetObjectInput<TCurrent, TCurrent>,
+  addFields<
+    TFieldKey extends string,
+    TInput extends MapInputRef<TCurrent>,
+    TAs extends string,
+  >(
+    fields: Record<TFieldKey, MapFieldExpr<TCurrent, TInput, TAs>> &
+      SetObjectInput<TCurrent, TCurrent, TAs>,
+  ): AggregateStageBuilder<
+    TRoot,
+    FlattenDoc<
+      Omit<TCurrent, TFieldKey> &
+        Record<TFieldKey, Array<MapElementDoc<TCurrent, TInput>>>
+    >
+  >
+  addFields<
+    const F extends Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    > = Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    >,
+  >(
+    fields: F &
+      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
+      ValidateSetFields<F>,
   ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
-  set<F extends Record<string, FieldExprInput<TCurrent>>>(
-    fields: F & SetObjectInput<TCurrent, TCurrent>,
+  set<
+    TFieldKey extends string,
+    TInput extends MapInputRef<TCurrent>,
+    TAs extends string,
+  >(
+    fields: Record<TFieldKey, MapFieldExpr<TCurrent, TInput, TAs>> &
+      SetObjectInput<TCurrent, TCurrent, TAs>,
+  ): AggregateStageBuilder<
+    TRoot,
+    FlattenDoc<
+      Omit<TCurrent, TFieldKey> &
+        Record<TFieldKey, Array<MapElementDoc<TCurrent, TInput>>>
+    >
+  >
+  set<
+    const F extends Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    > = Record<
+      string,
+      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
+    >,
+  >(
+    fields: F &
+      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
+      ValidateSetFields<F>,
   ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
   unset<TFields extends UnsetInput<TCurrent>>(
     fields: TFields,
