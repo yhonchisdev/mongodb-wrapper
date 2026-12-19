@@ -121,6 +121,15 @@ export type ArrayElemAtExpr<T> = {
   $arrayElemAt: [ArrayFieldRef<T>, number]
 }
 
+export type IndexOfArrayArgs<T> =
+  | [ReadonlyArray<LeafValue> | ArrayFieldRef<T>, FieldRef<T>]
+  | [ReadonlyArray<LeafValue> | ArrayFieldRef<T>, FieldRef<T>, number]
+  | [ReadonlyArray<LeafValue> | ArrayFieldRef<T>, FieldRef<T>, number, number]
+
+export type IndexOfArrayExpr<T> = {
+  $indexOfArray: IndexOfArrayArgs<T>
+}
+
 export type StrictScalarOrRef<T> = FieldRef<T> | PrimitiveLeaf
 
 export type IfNullFallbackDoc<T> = {
@@ -181,6 +190,7 @@ export type OperatorExpr<T> =
   | FirstExpr<T>
   | LastExpr<T>
   | ArrayElemAtExpr<T>
+  | IndexOfArrayExpr<T>
   | IfNullExpr<T>
 
 export type StrictNestedLeaf<T> =
@@ -505,35 +515,37 @@ export type InferExprValue<T, V> = V extends {
           ? number
           : V extends { $avg: ExprRef<T> | number }
             ? number
-            : V extends { $min: infer MinVal }
-              ? MinVal extends ExprRef<T>
-                ? ResolveRef<T, MinVal>
-                : MinVal
-              : V extends { $max: infer MaxVal }
-                ? MaxVal extends ExprRef<T>
-                  ? ResolveRef<T, MaxVal>
-                  : MaxVal
-                : V extends { $first: infer FirstVal }
-                  ? FirstVal extends `$${string}.count`
-                    ? number
-                    : FirstVal extends ExprRef<T>
-                      ? ResolveRef<T, FirstVal>
-                      : FirstVal
-                  : V extends { $last: infer LastVal }
-                    ? LastVal extends `$${string}.count`
+            : V extends { $indexOfArray: IndexOfArrayArgs<T> }
+              ? number
+              : V extends { $min: infer MinVal }
+                ? MinVal extends ExprRef<T>
+                  ? ResolveRef<T, MinVal>
+                  : MinVal
+                : V extends { $max: infer MaxVal }
+                  ? MaxVal extends ExprRef<T>
+                    ? ResolveRef<T, MaxVal>
+                    : MaxVal
+                  : V extends { $first: infer FirstVal }
+                    ? FirstVal extends `$${string}.count`
                       ? number
-                      : LastVal extends ExprRef<T>
-                        ? ResolveRef<T, LastVal>
-                        : LastVal
-                    : V extends {
-                          $ifNull: [IfNullTarget<T>, infer FallbackVal]
-                        }
-                      ? InferIfNullFallback<T, FallbackVal>
-                      : V extends PrimitiveLeaf
-                        ? V
-                        : V extends object
-                          ? InferNestedExpr<T, V>
-                          : string
+                      : FirstVal extends ExprRef<T>
+                        ? ResolveRef<T, FirstVal>
+                        : FirstVal
+                    : V extends { $last: infer LastVal }
+                      ? LastVal extends `$${string}.count`
+                        ? number
+                        : LastVal extends ExprRef<T>
+                          ? ResolveRef<T, LastVal>
+                          : LastVal
+                      : V extends {
+                            $ifNull: [IfNullTarget<T>, infer FallbackVal]
+                          }
+                        ? InferIfNullFallback<T, FallbackVal>
+                        : V extends PrimitiveLeaf
+                          ? V
+                          : V extends object
+                            ? InferNestedExpr<T, V>
+                            : string
 
 export type InferredFields<T, F extends Record<string, FieldExprInput<T>>> = {
   [K in keyof F]: InferExprValue<T, F[K]>
