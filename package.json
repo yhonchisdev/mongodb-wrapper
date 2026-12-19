@@ -1,6 +1,6 @@
 {
   "name": "mongodb-typed",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Type-safe MongoDB aggregation and CRUD query builder",
   "type": "module",
   "license": "MIT",

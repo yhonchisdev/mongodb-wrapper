@@ -6,6 +6,9 @@ Type-safe MongoDB query and aggregation builder with zero boilerplate and full T
 
 - **Zero-config internal connection:** automatically validates and reads `MONGODB_URI` and `MONGODB_DATABASE` from `process.env`.
 - **Strict TypeScript inference:** full autocomplete for collection names, dot-notation field paths, operators, and projected/unwound/joined output types.
+- **Builder-based `$lookup` sub-pipelines:** chainable `pipeline: (pipeline) => pipeline...` with dynamic projection propagation via `.project()`.
+- **Rich `let` & `$map` support:** use field refs or `$map` expressions inside `let` (including `$$this` and nested paths like `$$this._id` or `$$this.photos._id`), plus `as` fields from previous `$lookup` stages.
+- **Array-safe `$ifNull` fallbacks:** empty array fallbacks (`[]`) on `$arrayElemAt` or array field refs preserve inferred array element types.
 - **Module augmentation:** decouple your database schemas from the wrapper by extending `MongoModelRegistry` in your own project.
 - **Clean, minimal API:** focused strictly on essential aggregation stages, CRUD helpers, and index creation without exposing `db`.
 - **ESM & CJS ready:** built with `tsdown` and includes full `.d.mts` / `.d.cts` type declarations.
@@ -71,8 +74,8 @@ Start any aggregation pipeline with `mongo.from('<collection>')`:
 | `.limit(count)`           | `$limit`      | Limit the number of returned documents.                                                                         |
 | `.skip(count)`            | `$skip`       | Skip a number of documents.                                                                                     |
 | `.unwind(path, options?)` | `$unwind`     | Deconstruct an array field (`'$field'`). Automatically narrows the array type to its element type.              |
-| `.lookup(options)`        | `$lookup`     | Equality join or correlated sub-pipeline join (`from`, `let`, `pipeline`, `as`).                                |
-| `.project(projection)`    | `$project`    | Reshape documents (`1`, `0`, `true`, `false`, or expressions).                                                  |
+| `.lookup(options)`        | `$lookup`     | Equality join or correlated sub-pipeline join (builder callback with `from`, `let`, `pipeline`, `as`).          |
+| `.project(projection)`    | `$project`    | Reshape documents (`1`, `0`, `true`, `false`, array refs, or expressions) and propagate inferred output types.  |
 | `.addFields(fields)`      | `$addFields`  | Add computed fields and merge them into the inferred document type.                                             |
 | `.set(fields)`            | `$set`        | Alias for adding/updating computed fields with inferred types.                                                  |
 | `.unset(fields)`          | `$unset`      | Remove one or more fields (`'field'` or `['a', 'b.c']`) and omit them from the inferred type.                   |
@@ -117,7 +120,96 @@ const postsWithAuthor = await mongo
   .toArray()
 ```
 
-#### Sub-pipeline `$lookup` with `let` and `$count`
+#### Sub-pipeline `$lookup` with builder callback and `.project()`
+
+```ts
+import { mongo, ObjectId } from 'mongodb-typed'
+
+const categories = await mongo
+  .from('categories')
+  .limit(10)
+  .lookup({
+    from: 'attractionProducts',
+    let: { categoryIds: '$_id' },
+    pipeline: (pipeline) =>
+      pipeline
+        .match({
+          $expr: {
+            $and: [
+              { $eq: ['$destinationId', new ObjectId('...')] },
+              { $eq: [{ $arrayElemAt: ['$categoryIds', 0] }, '$$categoryIds'] },
+            ],
+          },
+        })
+        .lookup({
+          from: 'photos',
+          localField: '_id',
+          foreignField: 'attractionProductId',
+          as: 'photos',
+        })
+        .unwind('$photos')
+        .sort({ 'photos.createdAt': -1 })
+        .limit(1)
+        .project({
+          photos: ['$photos'],
+        }),
+    as: 'attractionProducts',
+  })
+  .addFields({
+    photos: {
+      $ifNull: [{ $arrayElemAt: ['$attractionProducts.photos', 0] }, []],
+    },
+  })
+  .toArray()
+```
+
+#### Chained `$lookup` using `$map` and `$$this` in `let`
+
+In a subsequent `$lookup`, the `as` field from an earlier `$lookup` is available in `TCurrent` and can be referenced in `let` (including `$map` with `$$this` or `$$this.<prop>`). Keys in `let` are validated against `FieldPath<TForeign>`:
+
+```ts
+import { mongo } from 'mongodb-typed'
+
+const categoriesWithReviews = await mongo
+  .from('categories')
+  .lookup({
+    from: 'attractionProducts',
+    let: { categoryIds: '$_id' },
+    pipeline: (pipeline) =>
+      pipeline
+        .lookup({
+          from: 'photos',
+          localField: '_id',
+          foreignField: 'attractionProductId',
+          as: 'photos',
+        })
+        .project({
+          photos: ['$photos'],
+        }),
+    as: 'attractionProducts',
+  })
+  .lookup({
+    from: 'reviews',
+    let: {
+      attractionProductId: {
+        $map: {
+          input: '$attractionProducts',
+          in: '$$this.photos._id',
+        },
+      },
+    },
+    pipeline: (pipeline) =>
+      pipeline.match({
+        $expr: {
+          $in: ['$attractionProductId', '$$attractionProductId'],
+        },
+      }),
+    as: 'reviews',
+  })
+  .toArray()
+```
+
+#### Sub-pipeline `$lookup` with builder callback and `$count`
 
 ```ts
 import { mongo } from 'mongodb-typed'
@@ -127,10 +219,10 @@ const postsWithCommentsCount = await mongo
   .lookup({
     from: 'comments',
     let: { postId: '$_id' },
-    pipeline: [
-      { $match: { $expr: { $eq: ['$postId', '$$postId'] } } },
-      { $count: 'count' },
-    ],
+    pipeline: (pipeline) =>
+      pipeline
+        .match({ $expr: { $eq: ['$postId', '$$postId'] } })
+        .count('count'),
     as: 'commentsCount',
   })
   .toArray()
@@ -219,7 +311,7 @@ const createdNames = await mongo.createIndexes('users', [
 
 - `mongo`: ready-to-use wrapper instance configured internally via `process.env.MONGODB_URI` and `process.env.MONGODB_DATABASE`.
 - `ObjectId`: re-exported from `mongodb`.
-- Utility types: `MongoModelRegistry`, `CollectionKey`, `AggregateStageBuilder`, `StrictMatchFilter`, `StrictSort`, `StrictProjection`, `LookupOptions`, `LookupStage`, `FieldPath`, `FieldRef`, `FieldType`, `UnsetInput`, `InsertInput`, `IndexSortDirection`, `StrictIndexKeys`, `StrictIndexDefinition`, `CreateIndexesInput`, and expression types.
+- Utility types: `MongoModelRegistry`, `CollectionKey`, `AggregateStageBuilder`, `LookupPipelineBuilder`, `LookupPipelineFn`, `LookupLetValue`, `StrictMatchFilter`, `StrictSort`, `StrictProjection`, `LookupOptions`, `LookupStage`, `FieldPath`, `FieldRef`, `FieldType`, `UnsetInput`, `InsertInput`, `IndexSortDirection`, `StrictIndexKeys`, `StrictIndexDefinition`, `CreateIndexesInput`, and expression types.
 
 ## License
 

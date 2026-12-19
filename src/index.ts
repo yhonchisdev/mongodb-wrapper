@@ -27,10 +27,14 @@ import type {
   InsertInput,
   LookupEqualityOptions,
   LookupLet,
+  LookupLetValue,
   LookupOptions,
+  LookupPipelineBuilder,
+  LookupPipelineBuilderOptions,
+  LookupPipelineFn,
+  LookupPipelineOptions,
   LookupStage,
   MapElementDoc,
-  MapExpr,
   MapFieldExpr,
   MapInputRef,
   MergeSetDoc,
@@ -91,6 +95,104 @@ interface MongoClientWrapper {
   ): Promise<string[]>
 }
 
+const builderStages = new WeakMap<object, ReadonlyArray<Document>>()
+
+const resolveLookupStagePipeline = <TForeign extends Document, TLet>(
+  pipeline:
+    | ReadonlyArray<Document>
+    | LookupPipelineFn<TForeign, TLet, Document>,
+): Document[] => {
+  if (typeof pipeline === 'function') {
+    const initialStages: Document[] = []
+    const built = pipeline(
+      createLookupPipelineBuilder<TForeign, TLet, TForeign>(initialStages),
+    )
+    const stages = builderStages.get(built as object) ?? initialStages
+    return [...stages]
+  }
+  return [...pipeline]
+}
+
+const createLookupPipelineBuilder = <
+  TForeign extends Document,
+  TLet = Record<string, LookupLetValue<Document>>,
+  TCurrent extends Document = TForeign,
+>(
+  stages: ReadonlyArray<Document>,
+): LookupPipelineBuilder<TForeign, TLet, TCurrent> => {
+  const push = <TNext extends Document>(
+    stage: Document,
+  ): LookupPipelineBuilder<TForeign, TLet, TNext> =>
+    createLookupPipelineBuilder<TForeign, TLet, TNext>([...stages, stage])
+
+  const builder: LookupPipelineBuilder<TForeign, TLet, TCurrent> = {
+    match: (filter) => push<TCurrent>({ $match: filter }),
+    lookup: (options) => {
+      if ('pipeline' in options && options.pipeline) {
+        const nestedPipeline = resolveLookupStagePipeline<
+          Document,
+          Record<string, LookupLetValue<Document>>
+        >(
+          options.pipeline as
+            | ReadonlyArray<Document>
+            | LookupPipelineFn<
+                Document,
+                Record<string, LookupLetValue<Document>>,
+                Document
+              >,
+        )
+        return push<
+          FlattenDoc<
+            TCurrent & Record<string, Array<ModelDocument<CollectionKey>>>
+          >
+        >({
+          $lookup: {
+            from: String(options.from),
+            ...(options.let ? { let: options.let } : {}),
+            pipeline: nestedPipeline,
+            as: options.as,
+          },
+        })
+      }
+      const eqOptions = options as LookupEqualityOptions<
+        TCurrent,
+        CollectionKey,
+        string
+      >
+      return push<
+        FlattenDoc<
+          TCurrent & Record<string, Array<ModelDocument<CollectionKey>>>
+        >
+      >({
+        $lookup: {
+          from: String(eqOptions.from),
+          localField: String(eqOptions.localField),
+          foreignField: String(eqOptions.foreignField),
+          as: eqOptions.as,
+        },
+      })
+    },
+    unwind: (path, options) => {
+      const target = `$${String(path).replace(/^\$/, '')}`
+      return push({
+        $unwind: options ? { path: target, ...options } : target,
+      })
+    },
+    sort: (sortSpec) => push<TCurrent>({ $sort: sortSpec }),
+    limit: (count) => push<TCurrent>({ $limit: count }),
+    skip: (count) => push<TCurrent>({ $skip: count }),
+    project: (projection) => push({ $project: projection }),
+    addFields: (fields) => push({ $addFields: fields }),
+    set: (fields) => push({ $set: fields }),
+    unset: (fields) => push({ $unset: fields }),
+    group: (groupSpec) => push({ $group: groupSpec }),
+    count: (field) => push({ $count: field }),
+  }
+
+  builderStages.set(builder as object, stages)
+  return builder
+}
+
 const buildStageRunner = <
   TRoot extends Document,
   TCurrent extends Document = TRoot,
@@ -104,6 +206,14 @@ const buildStageRunner = <
     buildStageRunner<TRoot, TNext>(collection, [...pipeline, stage])
 
   function addFields<
+    const F extends Record<
+      string,
+      FieldExprInput<TCurrent> | { $map: Document }
+    > = Record<string, FieldExprInput<TCurrent> | { $map: Document }>,
+  >(
+    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
+  ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
+  function addFields<
     TFieldKey extends string,
     TInput extends MapInputRef<TCurrent>,
     TAs extends string,
@@ -117,17 +227,6 @@ const buildStageRunner = <
         Record<TFieldKey, Array<MapElementDoc<TCurrent, TInput>>>
     >
   >
-  function addFields<
-    const F extends Record<
-      string,
-      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
-    > = Record<
-      string,
-      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
-    >,
-  >(
-    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
-  ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
   function addFields<TNext extends Document>(
     fields: Document,
   ): AggregateStageBuilder<TRoot, TNext> {
@@ -135,6 +234,14 @@ const buildStageRunner = <
   }
 
   function set<
+    const F extends Record<
+      string,
+      FieldExprInput<TCurrent> | { $map: Document }
+    > = Record<string, FieldExprInput<TCurrent> | { $map: Document }>,
+  >(
+    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
+  ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
+  function set<
     TFieldKey extends string,
     TInput extends MapInputRef<TCurrent>,
     TAs extends string,
@@ -148,17 +255,6 @@ const buildStageRunner = <
         Record<TFieldKey, Array<MapElementDoc<TCurrent, TInput>>>
     >
   >
-  function set<
-    const F extends Record<
-      string,
-      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
-    > = Record<
-      string,
-      Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
-    >,
-  >(
-    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
-  ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
   function set<TNext extends Document>(
     fields: Document,
   ): AggregateStageBuilder<TRoot, TNext> {
@@ -169,6 +265,99 @@ const buildStageRunner = <
     fields: TFields,
   ): AggregateStageBuilder<TRoot, ApplyUnsetDoc<TCurrent, TFields>> {
     return pushStage<ApplyUnsetDoc<TCurrent, TFields>>({ $unset: fields })
+  }
+
+  function lookup<
+    TForeignKey extends CollectionKey,
+    TAs extends string,
+    TOut extends Document,
+    TLet extends LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent> =
+      LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent>,
+  >(
+    options: LookupPipelineBuilderOptions<
+      TCurrent,
+      TForeignKey,
+      TAs,
+      TLet,
+      TOut
+    >,
+  ): AggregateStageBuilder<
+    TRoot,
+    FlattenDoc<TCurrent & Record<TAs, Array<TOut>>>
+  >
+  function lookup<
+    TForeignKey extends CollectionKey,
+    TAs extends string = string,
+    TLet extends LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent> =
+      LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent>,
+    TPipeline extends ReadonlyArray<
+      LookupStage<ModelDocument<NoInfer<TForeignKey>>, TLet>
+    > = ReadonlyArray<LookupStage<ModelDocument<NoInfer<TForeignKey>>, TLet>>,
+  >(
+    options:
+      | LookupEqualityOptions<TCurrent, TForeignKey, TAs>
+      | LookupPipelineOptions<TCurrent, TForeignKey, TAs, TLet, TPipeline>,
+  ): AggregateStageBuilder<
+    TRoot,
+    FlattenDoc<
+      TCurrent & Record<TAs, ResolveLookupItem<TForeignKey, TPipeline>[]>
+    >
+  >
+  function lookup<
+    TForeignKey extends CollectionKey,
+    TAs extends string = string,
+    TLet extends LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent> =
+      LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent>,
+    TPipeline extends ReadonlyArray<
+      LookupStage<ModelDocument<NoInfer<TForeignKey>>, TLet>
+    > = ReadonlyArray<LookupStage<ModelDocument<NoInfer<TForeignKey>>, TLet>>,
+  >(
+    options: LookupOptions<TCurrent, TForeignKey, TAs, TLet, TPipeline>,
+  ): AggregateStageBuilder<
+    TRoot,
+    FlattenDoc<
+      TCurrent & Record<TAs, ResolveLookupItem<TForeignKey, TPipeline>[]>
+    >
+  > {
+    if ('pipeline' in options && options.pipeline) {
+      return pushStage<
+        FlattenDoc<
+          TCurrent & Record<TAs, ResolveLookupItem<TForeignKey, TPipeline>[]>
+        >
+      >({
+        $lookup: {
+          from: String(options.from),
+          ...(options.let ? { let: options.let } : {}),
+          pipeline: resolveLookupStagePipeline(
+            options.pipeline as
+              | ReadonlyArray<Document>
+              | LookupPipelineFn<
+                  ModelDocument<NoInfer<TForeignKey>>,
+                  TLet,
+                  Document
+                >,
+          ),
+          as: options.as,
+        },
+      })
+    }
+    const eqOptions = options as LookupEqualityOptions<
+      TCurrent,
+      TForeignKey,
+      TAs
+    >
+    return pushStage<
+      FlattenDoc<
+        TCurrent & Record<TAs, ResolveLookupItem<TForeignKey, TPipeline>[]>
+      >
+    >({
+      $lookup: {
+        from: String(eqOptions.from),
+        localField: String(eqOptions.localField),
+        foreignField: String(eqOptions.foreignField),
+        as: eqOptions.as,
+      },
+    })
   }
 
   return {
@@ -188,54 +377,7 @@ const buildStageRunner = <
         $unwind: options ? { path: target, ...options } : target,
       })
     },
-    lookup: <
-      TForeignKey extends CollectionKey,
-      TAs extends string = string,
-      TLet extends LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent> =
-        LookupLet<ModelDocument<NoInfer<TForeignKey>>, TCurrent>,
-      TPipeline extends ReadonlyArray<
-        LookupStage<ModelDocument<NoInfer<TForeignKey>>, TLet>
-      > = ReadonlyArray<LookupStage<ModelDocument<NoInfer<TForeignKey>>, TLet>>,
-    >(
-      options: LookupOptions<TCurrent, TForeignKey, TAs, TLet, TPipeline>,
-    ): AggregateStageBuilder<
-      TRoot,
-      FlattenDoc<
-        TCurrent & Record<TAs, ResolveLookupItem<TForeignKey, TPipeline>[]>
-      >
-    > => {
-      if ('pipeline' in options && options.pipeline) {
-        return pushStage<
-          FlattenDoc<
-            TCurrent & Record<TAs, ResolveLookupItem<TForeignKey, TPipeline>[]>
-          >
-        >({
-          $lookup: {
-            from: String(options.from),
-            ...(options.let ? { let: options.let } : {}),
-            pipeline: [...options.pipeline],
-            as: options.as,
-          },
-        })
-      }
-      const eqOptions = options as LookupEqualityOptions<
-        TCurrent,
-        TForeignKey,
-        TAs
-      >
-      return pushStage<
-        FlattenDoc<
-          TCurrent & Record<TAs, ResolveLookupItem<TForeignKey, TPipeline>[]>
-        >
-      >({
-        $lookup: {
-          from: String(eqOptions.from),
-          localField: String(eqOptions.localField),
-          foreignField: String(eqOptions.foreignField),
-          as: eqOptions.as,
-        },
-      })
-    },
+    lookup,
     project: <TOut extends Document>(projection: Document) =>
       pushStage<TOut>({ $project: projection }),
     addFields,
