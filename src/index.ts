@@ -29,7 +29,6 @@ import type {
   LookupLet,
   LookupOptions,
   LookupStage,
-  MapAsOf,
   MapElementDoc,
   MapExpr,
   MapFieldExpr,
@@ -41,7 +40,6 @@ import type {
   StrictMatchFilter,
   UnsetInput,
   Unwound,
-  ValidateSetFields,
 } from './types'
 export { ObjectId } from 'mongodb'
 export * from './types'
@@ -128,9 +126,7 @@ const buildStageRunner = <
       Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
     >,
   >(
-    fields: F &
-      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
-      ValidateSetFields<F>,
+    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
   ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
   function addFields<TNext extends Document>(
     fields: Document,
@@ -161,9 +157,7 @@ const buildStageRunner = <
       Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
     >,
   >(
-    fields: F &
-      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
-      ValidateSetFields<F>,
+    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
   ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
   function set<TNext extends Document>(
     fields: Document,

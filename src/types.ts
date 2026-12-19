@@ -497,7 +497,7 @@ export type InferExprValue<T, V> = V extends {
   ? InferMapResult<T, MInput, MAs, MIn>
   : V extends { $arrayElemAt: [infer ArrRef, number] }
     ? InferArrayElemAt<T, ArrRef>
-    : V extends { $toString: FieldRef<T> }
+    : V extends { $toString: string }
       ? string
       : V extends FieldRef<T>
         ? ResolveRef<T, V>
@@ -953,9 +953,7 @@ export interface AggregateStageBuilder<
       Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
     >,
   >(
-    fields: F &
-      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
-      ValidateSetFields<F>,
+    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
   ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
   set<
     TFieldKey extends string,
@@ -980,9 +978,7 @@ export interface AggregateStageBuilder<
       Exclude<FieldExprInput<TCurrent>, MapExpr<TCurrent>> | { $map: Document }
     >,
   >(
-    fields: F &
-      SetObjectInput<TCurrent, TCurrent, MapAsOf<F>> &
-      ValidateSetFields<F>,
+    fields: F & SetObjectInput<TCurrent, TCurrent, string>,
   ): AggregateStageBuilder<TRoot, MergeSetDoc<TCurrent, F>>
   unset<TFields extends UnsetInput<TCurrent>>(
     fields: TFields,
